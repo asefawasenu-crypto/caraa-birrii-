@@ -564,21 +564,21 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         });
     };
 
-    // High-priority welcome + entry + home clips first
-    preloadClip('welcomeOpen');
-    preloadClip('homeOpen');
-    preloadClip('enterName');
-    preloadClip('enterPhone');
-    preloadClip('enterSuccess');
-    preloadClip('ticketsOpen');
+    // High-priority welcome + home clips only first so initial Mini App paint stays instant
+    const fastTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      preloadClip('welcomeOpen');
+      preloadClip('homeOpen');
+    }, 150);
 
     const deferTimer = window.setTimeout(() => {
       if (cancelled) return;
       for (const id of OM_STUDIO_CLIP_IDS) preloadClip(id);
-    }, 300);
+    }, 1600);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(fastTimer);
       window.clearTimeout(deferTimer);
     };
   }, []);

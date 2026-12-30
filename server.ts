@@ -3086,6 +3086,10 @@ async function startServer() {
     }
   });
 
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -3099,8 +3103,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      '/audio',
+      express.static(path.join(distPath, 'audio'), { maxAge: '30d', immutable: true })
+    );
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), { maxAge: '30d', immutable: true })
+    );
+    app.use(express.static(distPath, { index: false, maxAge: '1h' }));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

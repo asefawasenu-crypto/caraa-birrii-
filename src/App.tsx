@@ -18,6 +18,7 @@ import {
   hapticTap,
   initTelegramApp,
   loadCustomerSession,
+  peekCachedCustomerSession,
   saveCustomerSession,
 } from './lib/telegram';
 import {
@@ -32,6 +33,58 @@ import {
   type PaymentAccounts,
   type WinnerAnnouncement,
 } from './types';
+
+const OVERVIEW_CACHE_KEY = 'caraa_birrii_overview_cache_v1';
+
+interface CachedOverview {
+  competitions: Competition[];
+  winners: WinnerAnnouncement[];
+  paymentAccounts?: PaymentAccounts;
+}
+
+function readOverviewCache(): CachedOverview | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(OVERVIEW_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedOverview>;
+    if (Array.isArray(parsed.competitions) && parsed.competitions.length > 0) {
+      return {
+        competitions: parsed.competitions,
+        winners: Array.isArray(parsed.winners) ? parsed.winners : [],
+        paymentAccounts: parsed.paymentAccounts,
+      };
+    }
+  } catch {
+    // Ignore corrupted cache
+  }
+  return null;
+}
+
+function writeOverviewCache(data: CachedOverview): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(OVERVIEW_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function buildCachedCustomer(fullName: string, phone: string): CustomerPrivate {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const publicDisplayName =
+    parts.length > 1
+      ? `${parts[0]} ${(parts[parts.length - 1][0] || '').toUpperCase()}.`
+      : parts[0] || 'Hirmaataa';
+  return {
+    id: 'cached',
+    fullName: fullName || 'Hirmaataa',
+    publicDisplayName,
+    phone,
+    phoneVerified: true,
+    createdAt: '',
+  };
+}
 
 function readInitialView(): AppView {
   if (typeof window === 'undefined') return 'home';
@@ -48,21 +101,47 @@ function readInitialView(): AppView {
 
 function CaraaBirriiApp() {
   const { speakKey, ui } = useVoiceGuide();
+  const initialCacheRef = useRef<CachedOverview | null | undefined>(undefined);
+  if (initialCacheRef.current === undefined) {
+    initialCacheRef.current = readOverviewCache();
+  }
+  const initialSessionRef = useRef<ReturnType<typeof peekCachedCustomerSession> | undefined>(undefined);
+  if (initialSessionRef.current === undefined) {
+    initialSessionRef.current = peekCachedCustomerSession();
+  }
+
   const [view, setView] = useState<AppView>(() => readInitialView());
-  const [competitions, setCompetitions] = useState<Competition[]>([]);
-  const [selectedCompId, setSelectedCompId] = useState<string | null>(null);
-  const [winners, setWinners] = useState<WinnerAnnouncement[]>([]);
-  const [paymentAccounts, setPaymentAccounts] = useState<PaymentAccounts>(DEFAULT_PAYMENT_ACCOUNTS);
-  const [loading, setLoading] = useState(true);
+  const [competitions, setCompetitions] = useState<Competition[]>(
+    () => initialCacheRef.current?.competitions || []
+  );
+  const [selectedCompId, setSelectedCompId] = useState<string | null>(() => {
+    const list = initialCacheRef.current?.competitions || [];
+    const openComp = list.find((c) => c.isOpenForPurchase);
+    return openComp?.id || list[0]?.id || null;
+  });
+  const [winners, setWinners] = useState<WinnerAnnouncement[]>(
+    () => initialCacheRef.current?.winners || []
+  );
+  const [paymentAccounts, setPaymentAccounts] = useState<PaymentAccounts>(
+    () => initialCacheRef.current?.paymentAccounts || DEFAULT_PAYMENT_ACCOUNTS
+  );
+  const [loading, setLoading] = useState(() => !initialCacheRef.current);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Customer auto-login session (persisted via Telegram CloudStorage + localStorage)
-  const [checkingSession, setCheckingSession] = useState(true);
-  const [customerToken, setCustomerToken] = useState<string | null>(null);
-  const [customer, setCustomer] = useState<CustomerPrivate | null>(null);
+  // Instant-paint customer session (refreshed silently in background)
+  const [checkingSession, setCheckingSession] = useState(false);
+  const [customerToken, setCustomerToken] = useState<string | null>(
+    () => initialSessionRef.current?.token || null
+  );
+  const [customer, setCustomer] = useState<CustomerPrivate | null>(() =>
+    initialSessionRef.current
+      ? buildCachedCustomer(initialSessionRef.current.fullName, initialSessionRef.current.phone)
+      : null
+  );
   const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const lastFetchedTokenRef = useRef<string | null>(null);
   const autoGreetedHomeRef = useRef(false);
 
   // Admin session held strictly in React memory (never persisted in storage)
@@ -74,6 +153,11 @@ function CaraaBirriiApp() {
       setCompetitions(data.competitions);
       setWinners(data.winners);
       if (data.paymentAccounts) setPaymentAccounts(data.paymentAccounts);
+      writeOverviewCache({
+        competitions: data.competitions,
+        winners: data.winners,
+        paymentAccounts: data.paymentAccounts,
+      });
       setLoadError(null);
       setSelectedCompId((prev) => {
         if (prev && data.competitions.some((c) => c.id === prev)) return prev;
@@ -81,42 +165,72 @@ function CaraaBirriiApp() {
         return openComp?.id || data.competitions[0]?.id || null;
       });
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Daataa fe'uu hin dandeenye.");
+      if (!readOverviewCache()) {
+        setLoadError(err instanceof Error ? err.message : "Daataa fe'uu hin dandeenye.");
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const notifyIfAllowed = useCallback((list: CustomerNotification[]) => {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      for (const n of list) {
+        if (!n.read && (n.type === 'winner' || n.type === 'payment_approved') && !notifiedIdsRef.current.has(n.id)) {
+          notifiedIdsRef.current.add(n.id);
+          try {
+            new Notification(n.title, { body: n.message });
+          } catch {
+            // Ignore notification errors
+          }
+        }
+      }
+    }
+  }, []);
+
   useEffect(() => {
     initTelegramApp();
-    void testConnection();
     void loadOverview();
 
-    // Auto-login returning Telegram Mini App customer silently without asking again
+    // Defer secondary Firestore health check so initial Telegram Mini App render is instant
+    const fbTimer = window.setTimeout(() => {
+      void testConnection();
+    }, 1800);
+
+    // Refresh or auto-login returning Telegram Mini App customer silently without blocking render
     void (async () => {
       try {
-        const saved = await loadCustomerSession();
+        const saved = initialSessionRef.current || (await loadCustomerSession());
         if (!saved?.token) return;
+        lastFetchedTokenRef.current = saved.token;
         const res = await api.getCustomerMe(saved.token);
+        const list = res.notifications || [];
         setCustomerToken(saved.token);
         setCustomer(res.customer);
-        setNotifications(res.notifications || []);
+        setNotifications(list);
+        notifyIfAllowed(list);
         saveCustomerSession({
           token: saved.token,
           fullName: res.customer.fullName,
           phone: res.customer.phone,
         });
       } catch (err) {
-        // Clear only if token is actually rejected (401/403), not on transient network blip
         const msg = err instanceof Error ? err.message : '';
         if (msg.includes('401') || msg.includes('403') || msg.toLowerCase().includes('authentication')) {
           clearCustomerSession();
+          setCustomerToken(null);
+          setCustomer(null);
+          setNotifications([]);
         }
       } finally {
         setCheckingSession(false);
       }
     })();
-  }, [loadOverview]);
+
+    return () => {
+      window.clearTimeout(fbTimer);
+    };
+  }, [loadOverview, notifyIfAllowed]);
 
   useEffect(() => {
     if (!checkingSession && customer && view === 'home' && !autoGreetedHomeRef.current) {
@@ -132,28 +246,20 @@ function CaraaBirriiApp() {
   useEffect(() => {
     if (!customerToken) {
       setNotifications([]);
+      lastFetchedTokenRef.current = null;
       return;
     }
+    if (lastFetchedTokenRef.current === customerToken) return;
+    lastFetchedTokenRef.current = customerToken;
     api
       .getCustomerMe(customerToken)
       .then((res) => {
         const list = res.notifications || [];
         setNotifications(list);
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-          for (const n of list) {
-            if (!n.read && (n.type === 'winner' || n.type === 'payment_approved') && !notifiedIdsRef.current.has(n.id)) {
-              notifiedIdsRef.current.add(n.id);
-              try {
-                new Notification(n.title, { body: n.message });
-              } catch {
-                // Ignore notification errors
-              }
-            }
-          }
-        }
+        notifyIfAllowed(list);
       })
       .catch(() => {});
-  }, [customerToken]);
+  }, [customerToken, notifyIfAllowed]);
 
   const unreadNotifications = notifications.filter((n) => !n.read);
   const topAlert = unreadNotifications.find(
@@ -216,7 +322,7 @@ function CaraaBirriiApp() {
   ];
 
   return (
-    <div className="relative min-h-[100dvh] bg-[#030F0A] text-[#FAF9F3] flex flex-col">
+    <div className="relative min-h-[100dvh] bg-caraa-canvas text-[#FAF9F3] flex flex-col">
       {/* Subtle fixed ambient dark Birr backdrop */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         <img

@@ -18,8 +18,21 @@
     <link rel="icon" type="image/jpeg" href="/assets/birr-200-logo.jpg" />
     <link rel="apple-touch-icon" href="/assets/birr-200-logo.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#04110B" />
+    <meta name="theme-color" content="#030F0A" />
+    <link rel="preload" as="image" href="/assets/birr-hero-dark.jpg" fetchpriority="high" />
+    <link rel="preload" as="image" href="/assets/birr-200-logo.jpg" fetchpriority="high" />
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script>
+      try {
+        var tg = window.Telegram && window.Telegram.WebApp;
+        if (tg) {
+          if (typeof tg.ready === 'function') tg.ready();
+          if (typeof tg.expand === 'function') tg.expand();
+          if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#030F0A');
+          if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#030F0A');
+        }
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

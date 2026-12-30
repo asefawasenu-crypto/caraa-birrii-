@@ -148,8 +148,29 @@ export function saveCustomerSession(session: SavedCustomerSession): void {
   }
 }
 
+export function peekCachedCustomerSession(): SavedCustomerSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedCustomerSession>;
+    if (parsed && typeof parsed.token === 'string' && parsed.token.length > 10) {
+      return {
+        token: parsed.token,
+        fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
+        phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+      };
+    }
+  } catch {
+    // Ignore corrupted localStorage
+  }
+  return null;
+}
+
 export async function loadCustomerSession(): Promise<SavedCustomerSession | null> {
   // 1. Check fast localStorage first
+  const cached = peekCachedCustomerSession();
+  if (cached) return cached;
   try {
     const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
     if (raw) {

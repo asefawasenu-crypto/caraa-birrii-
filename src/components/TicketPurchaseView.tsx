@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Calendar,
   Check,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Copy,
   ImagePlus,
   Lock,
+  Plus,
   RefreshCw,
   Search,
   Ticket,
@@ -77,6 +79,8 @@ export function TicketPurchaseView({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const paymentPanelRef = useRef<HTMLFormElement | null>(null);
+  const gridPanelRef = useRef<HTMLDivElement | null>(null);
 
   const loadTickets = useCallback(async () => {
     if (!competition) return;
@@ -213,8 +217,14 @@ export function TicketPurchaseView({
       return;
     }
 
+    const wasEmpty = selected.length === 0;
     const next = [...selected, num].sort((a, b) => Number(a) - Number(b));
     setSelected(next);
+    if (wasEmpty) {
+      window.setTimeout(() => {
+        paymentPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
     const newTotal = next.length * competition.ticketPrice;
     if (receiptCheck && newTotal > receiptCheck.detectedAmount) {
       setScreenshotUrl(null);
@@ -374,7 +384,7 @@ export function TicketPurchaseView({
   const hasSelection = selected.length > 0;
 
   return (
-    <section className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-4 pb-24">
+    <section className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-4 pb-36 lg:pb-24">
       {/* Minimal Top Bar: Voice guide button + OPTIONAL hidden Date toggle */}
       <div className="flex items-center justify-between gap-3">
         <button
@@ -426,8 +436,11 @@ export function TicketPurchaseView({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Clean Numbered Ticket Grid — full width until user selects a number */}
-        <div className={`${hasSelection ? 'lg:col-span-7' : 'lg:col-span-12'} card-caraa rounded-3xl p-4 sm:p-5 space-y-4 transition-all`}>
+        {/* Clean Numbered Ticket Grid — moves below payment panel on mobile when a ticket is selected */}
+        <div
+          ref={gridPanelRef}
+          className={`order-2 lg:order-1 scroll-mt-20 ${hasSelection ? 'lg:col-span-7' : 'lg:col-span-12'} card-caraa rounded-3xl p-4 sm:p-5 space-y-4 transition-all`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="grid grid-cols-3 gap-1 p-1 bg-[#05140D] rounded-xl border border-[#A7F3D0]/12">
               {[
@@ -628,19 +641,52 @@ export function TicketPurchaseView({
           )}
         </div>
 
-        {/* REAL Payment Accounts & Screenshot Upload — REVEALED ONLY WHEN USER PICKS A TICKET */}
+        {/* REAL Payment Accounts & Screenshot Upload — FRONT & TOP on mobile when user picks a ticket */}
         {hasSelection && (
           <form
+            ref={paymentPanelRef}
             onSubmit={handleCheckout}
-            className="lg:col-span-5 card-caraa-gold rounded-3xl p-4 sm:p-5 space-y-4 lg:sticky lg:top-20"
+            className="order-1 lg:order-2 scroll-mt-20 lg:col-span-5 card-caraa-gold digital-glow rounded-3xl p-4 sm:p-5 space-y-4 border-[#F0C65C]/65 lg:sticky lg:top-20"
           >
+            {/* Top Header: Clear title + add more numbers + close */}
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#F0C65C]/20">
+              <div className="text-xs font-extrabold tracking-wide text-[#FBE28E] uppercase">
+                {lang === 'am' ? 'ክፍያ ያስገቡ' : lang === 'en' ? 'Payment & Receipt' : 'Kaffaltii Galchi'}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    gridPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-[#05140D] border border-[#F0C65C]/30 text-[10px] font-bold text-[#F0C65C] hover:border-[#F0C65C] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{lang === 'am' ? 'ተጨማሪ' : lang === 'en' ? 'Add more' : 'Dabali'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    setSelected([]);
+                    setError(null);
+                  }}
+                  aria-label="Haqi"
+                  className="w-7 h-7 rounded-lg bg-[#05140D] border border-[#A7F3D0]/15 text-[#C6D4CC] hover:text-[#FAF9F3] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
             {/* Exact Selected Numbers & Real Calculated Total */}
             <div className="flex items-end justify-between border-b border-[#A7F3D0]/12 pb-3 tabular-nums">
               <div className="space-y-0.5 min-w-0">
                 <div className="text-[11px] text-[#8BA697] font-mono">
                   {selected.length} × Birrii {competition.ticketPrice}
                 </div>
-                <div className="font-mono text-xs font-bold text-[#F0C65C] truncate max-w-[180px]">
+                <div className="font-mono text-xs font-bold text-[#F0C65C] truncate max-w-[200px]">
                   {selected.map((n) => `#${n}`).join(' ')}
                 </div>
               </div>
@@ -913,6 +959,27 @@ export function TicketPurchaseView({
               </table>
             </div>
           )}
+        </div>
+      )}
+      {/* Quick Mobile Jump Bar to Payment Panel (when scrolling down to pick more tickets) */}
+      {hasSelection && (
+        <div className="lg:hidden fixed bottom-[64px] inset-x-3 z-30">
+          <button
+            type="button"
+            onClick={() => {
+              hapticTap();
+              paymentPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="w-full min-h-[48px] px-4 rounded-2xl btn-gold border border-[#FFF0B3]/60 shadow-[0_14px_30px_-8px_rgba(0,0,0,0.85)] flex items-center justify-between gap-3 text-xs font-extrabold cursor-pointer"
+          >
+            <span className="font-mono truncate tabular-nums">
+              {selected.map((n) => `#${n}`).join(' ')} · {formatEtb(totalAmount)}
+            </span>
+            <span className="inline-flex items-center gap-1 shrink-0">
+              <span>{lang === 'am' ? 'ክፍያ' : lang === 'en' ? 'Pay' : 'Kaffaltii'}</span>
+              <ArrowUp className="w-3.5 h-3.5" />
+            </span>
+          </button>
         </div>
       )}
     </section>
