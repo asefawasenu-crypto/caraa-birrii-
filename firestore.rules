@@ -1,0 +1,246 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerEmail() {
+      return isVerifiedEmail() && request.auth.token.email == 'asefawosenu44@gmail.com';
+    }
+
+    function isAdmin() {
+      return isOwnerEmail() || (isVerifiedEmail() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt']) &&
+        data.uid is string && data.uid == adminUid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        data.role in ['owner', 'admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCompetition(data, compId) {
+      return data.keys().hasAll([
+          'id', 'title', 'prizeAmount', 'currency', 'ticketPrice',
+          'totalTickets', 'soldTickets', 'openingDate', 'closingDate',
+          'drawDate', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'prizeAmount', 'currency',
+          'prizeImageUrl', 'ticketPrice', 'totalTickets', 'soldTickets',
+          'reservedTickets', 'openingDate', 'closingDate', 'drawDate',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == compId && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        data.prizeAmount is number && data.prizeAmount >= 0 &&
+        data.currency == 'ETB' &&
+        (!('prizeImageUrl' in data) || (data.prizeImageUrl is string && data.prizeImageUrl.size() <= 500)) &&
+        data.ticketPrice is number && data.ticketPrice > 0 &&
+        data.totalTickets is number && data.totalTickets >= 1 && data.totalTickets <= 100000 &&
+        data.soldTickets is number && data.soldTickets >= 0 && data.soldTickets <= data.totalTickets &&
+        (!('reservedTickets' in data) || (data.reservedTickets is number && data.reservedTickets >= 0)) &&
+        data.openingDate is string && data.openingDate.size() <= 64 &&
+        data.closingDate is string && data.closingDate.size() <= 64 &&
+        data.drawDate is string && data.drawDate.size() <= 64 &&
+        data.status in ['upcoming', 'open', 'closed', 'drawn', 'published'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicTicket(data, compId, ticketNum) {
+      return data.keys().hasAll(['ticketNumber', 'competitionId', 'publicName', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['ticketNumber', 'competitionId', 'publicName', 'status', 'updatedAt']) &&
+        data.ticketNumber is string && data.ticketNumber == ticketNum && isValidId(data.ticketNumber) &&
+        data.competitionId is string && data.competitionId == compId && isValidId(data.competitionId) &&
+        data.publicName is string && data.publicName.size() >= 1 && data.publicName.size() <= 120 &&
+        data.status in ['pending', 'verified', 'cancelled'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWinnerAnnouncement(data, winnerId) {
+      return data.keys().hasAll([
+          'id', 'competitionId', 'competitionTitle', 'winningTicketNumber',
+          'winnerPublicName', 'prizeAmount', 'drawDate', 'status', 'publishedAt', 'revision'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'competitionId', 'competitionTitle', 'winningTicketNumber',
+          'winnerPublicName', 'prizeAmount', 'drawDate', 'drawVideoUrl',
+          'status', 'publishedAt', 'revision', 'correctionReason'
+        ]) &&
+        data.id is string && data.id == winnerId && isValidId(data.id) &&
+        data.competitionId is string && isValidId(data.competitionId) &&
+        data.competitionTitle is string && data.competitionTitle.size() >= 2 && data.competitionTitle.size() <= 160 &&
+        data.winningTicketNumber is string && data.winningTicketNumber.size() >= 1 && data.winningTicketNumber.size() <= 32 &&
+        data.winnerPublicName is string && data.winnerPublicName.size() >= 1 && data.winnerPublicName.size() <= 120 &&
+        data.prizeAmount is number && data.prizeAmount >= 0 &&
+        data.drawDate is string && data.drawDate.size() <= 64 &&
+        (!('drawVideoUrl' in data) || (data.drawVideoUrl is string && data.drawVideoUrl.size() <= 500)) &&
+        data.status in ['draft', 'published', 'corrected'] &&
+        data.publishedAt is timestamp &&
+        data.revision is number && data.revision >= 1 &&
+        (!('correctionReason' in data) || (data.correctionReason is string && data.correctionReason.size() <= 400));
+    }
+
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'createdAt']) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'phone', 'email', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'action', 'actorUid', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'action', 'actorUid', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+        data.id is string && data.id == logId && isValidId(data.id) &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+        data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
+        data.targetCollection is string && data.targetCollection.size() <= 64 &&
+        data.targetId is string && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isSignedIn() && request.auth.uid == adminUid));
+      allow list: if isOwnerEmail();
+      allow create: if isValidId(adminUid) && isOwnerEmail() && isValidAdminRecord(incoming(), adminUid) && incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) && isOwnerEmail() && isValidAdminRecord(incoming(), adminUid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'email']);
+      allow delete: if isValidId(adminUid) && isOwnerEmail() && adminUid != request.auth.uid;
+    }
+
+    match /competitions/{competitionId} {
+      allow get: if isValidId(competitionId);
+      allow list: if true;
+      allow create: if isValidId(competitionId) && isAdmin() && isValidCompetition(incoming(), competitionId) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(competitionId) && isValidCompetition(incoming(), competitionId) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'prizeAmount', 'prizeImageUrl', 'ticketPrice',
+          'totalTickets', 'soldTickets', 'reservedTickets', 'openingDate',
+          'closingDate', 'drawDate', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(competitionId) && isOwnerEmail() && existing().status == 'upcoming';
+
+      match /publicTickets/{ticketNumber} {
+        allow get: if isValidId(competitionId) && isValidId(ticketNumber);
+        allow list: if true;
+        allow create: if isValidId(competitionId) && isValidId(ticketNumber) && isAdmin() &&
+          isValidPublicTicket(incoming(), competitionId, ticketNumber) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/competitions/$(competitionId));
+        allow update: if isValidId(competitionId) && isValidId(ticketNumber) &&
+          isValidPublicTicket(incoming(), competitionId, ticketNumber) && isAdmin() &&
+          incoming().ticketNumber == existing().ticketNumber &&
+          incoming().competitionId == existing().competitionId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicName', 'status', 'updatedAt']);
+        allow delete: if isValidId(competitionId) && isValidId(ticketNumber) && isAdmin();
+      }
+    }
+
+    match /winners/{winnerId} {
+      allow get: if isValidId(winnerId);
+      allow list: if true;
+      allow create: if isValidId(winnerId) && isAdmin() &&
+        isValidWinnerAnnouncement(incoming(), winnerId) &&
+        incoming().publishedAt == request.time &&
+        exists(/databases/$(database)/documents/competitions/$(incoming().competitionId));
+      // Published winners cannot be silently edited: must increment revision, set status='corrected', and provide correctionReason
+      allow update: if isValidId(winnerId) && isValidWinnerAnnouncement(incoming(), winnerId) && isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().competitionId == existing().competitionId &&
+        incoming().publishedAt == existing().publishedAt &&
+        incoming().revision == existing().revision + 1 &&
+        incoming().status == 'corrected' &&
+        ('correctionReason' in incoming()) && incoming().correctionReason.size() >= 5 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'winningTicketNumber', 'winnerPublicName', 'prizeAmount',
+          'drawDate', 'drawVideoUrl', 'status', 'revision', 'correctionReason'
+        ]);
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedEmail() && request.auth.uid == userId &&
+        isValidUserPublic(incoming(), userId) && incoming().createdAt == request.time;
+      allow update: if isValidId(userId) && isValidUserPublic(incoming(), userId) &&
+        isVerifiedEmail() && (request.auth.uid == userId || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow list: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow create: if isValidId(userId) && isValidId(docId) && isVerifiedEmail() &&
+          (request.auth.uid == userId || isAdmin()) &&
+          isValidUserPrivate(incoming(), userId) && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && isValidUserPrivate(incoming(), userId) &&
+          isVerifiedEmail() && (request.auth.uid == userId || isAdmin()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() &&
+        isValidAuditLog(incoming(), logId) && incoming().createdAt == request.time;
+      // Immutable append-only audit trail
+      allow update, delete: if false;
+    }
+  }
+}

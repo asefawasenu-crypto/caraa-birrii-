@@ -1,0 +1,67 @@
+{
+  "adminPasswordHash": null,
+  "ownerFullName": "Abbaa Sirnaa (SUPER ADMIN)",
+  "maxTicketLimit": 200,
+  "paymentAccounts": {
+    "telebirr": "0910030367",
+    "telebirrName": "Ashenafi Zeleke",
+    "cbeBank": "1000709048191",
+    "cbeBankName": "Ashenafi Zeleke"
+  },
+  "admins": [],
+  "competitions": [
+    {
+      "id": "comp-birrii-500k",
+      "title": "CARAA BIRRII — Badhaasa Guddaa Marsaa 1ffaa",
+      "description": "Dorgommii badhaasa Birrii Itoophiyaa sadarkaa sadii qabu. Tikeetii 001 hanga 100 keessaa lakkoofsa kee filadhu. Filannoon mo'ataa qaamaan uummata duratti taasifamee viidiyoo guutuu isaan waltajjii CARAAWWAN BAHAN irratti beeksifama.",
+      "prizeAmount": 10000,
+      "prizeTiers": [
+        {
+          "rank": 1,
+          "label": "Badhaasa 1ffaa (Guddaa)",
+          "amount": 10000
+        },
+        {
+          "rank": 2,
+          "label": "Badhaasa 2ffaa",
+          "amount": 1000
+        },
+        {
+          "rank": 3,
+          "label": "Badhaasa 3ffaa",
+          "amount": 200
+        }
+      ],
+      "currency": "ETB",
+      "prizeImageUrl": "/assets/birr-hero-dark.jpg",
+      "ticketPrice": 200,
+      "startNumber": 1,
+      "endNumber": 100,
+      "totalTickets": 100,
+      "openingDate": "2026-12-27T04:29:26.091Z",
+      "closingDate": "2027-01-12T04:29:26.091Z",
+      "drawDate": "2027-01-13T04:29:26.091Z",
+      "status": "open",
+      "createdAt": "2026-12-27T04:29:26.091Z",
+      "updatedAt": "2026-12-27T04:29:26.091Z"
+    }
+  ],
+  "customers": [],
+  "tickets": [],
+  "payments": [],
+  "winners": [],
+  "auditLogs": [
+    {
+      "id": "log-11a72b04",
+      "action": "SYSTEM_READY",
+      "actor": "system",
+      "actorName": "System",
+      "actorRole": "system",
+      "targetType": "competition",
+      "targetId": "comp-birrii-500k",
+      "summary": "Dorgommii CARAA BIRRII Marsaa 1ffaa (Tikeetii 001–100, sadarkaa badhaasaa 3) qophaa'ee banameera.",
+      "createdAt": "2026-12-29T04:29:26.091Z"
+    }
+  ],
+  "otps": {}
+}

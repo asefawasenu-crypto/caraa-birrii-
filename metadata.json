@@ -1,0 +1,6 @@
+{
+  "name": "CARAA BIRRII",
+  "description": "Waltajjii dorgommii badhaasa Birrii Itoophiyaa Afaan Oromoo kan tikeetii kaffaltiidhaan bitamanii, filannoo mo'ataa qaamaanii fi beeksisa viidiyoo qulqulluu qabu.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

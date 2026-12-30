@@ -1,0 +1,349 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "Competition": {
+      "title": "Competition",
+      "description": "Public competition configuration and live ticket progress totals (no customer PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "prizeAmount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["ETB"]
+        },
+        "prizeImageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "ticketPrice": {
+          "type": "number"
+        },
+        "totalTickets": {
+          "type": "number"
+        },
+        "soldTickets": {
+          "type": "number"
+        },
+        "reservedTickets": {
+          "type": "number"
+        },
+        "openingDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "closingDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "drawDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["upcoming", "open", "closed", "drawn", "published"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "prizeAmount",
+        "currency",
+        "ticketPrice",
+        "totalTickets",
+        "soldTickets",
+        "openingDate",
+        "closingDate",
+        "drawDate",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicTicket": {
+      "title": "PublicTicket",
+      "description": "Publicly visible ticket ownership entry strictly excluding phone numbers, passwords, and emails.",
+      "type": "object",
+      "properties": {
+        "ticketNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "competitionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "publicName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "cancelled"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ticketNumber", "competitionId", "publicName", "status", "updatedAt"]
+    },
+    "WinnerAnnouncement": {
+      "title": "WinnerAnnouncement",
+      "description": "Physically drawn and published winner record. Immutable after publishing except audited corrections by admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "competitionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "competitionTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "winningTicketNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "winnerPublicName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "prizeAmount": {
+          "type": "number"
+        },
+        "drawDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "drawVideoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published", "corrected"]
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "revision": {
+          "type": "number"
+        },
+        "correctionReason": {
+          "type": "string",
+          "maxLength": 400
+        }
+      },
+      "required": [
+        "id",
+        "competitionId",
+        "competitionTitle",
+        "winningTicketNumber",
+        "winnerPublicName",
+        "prizeAmount",
+        "drawDate",
+        "status",
+        "publishedAt",
+        "revision"
+      ]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Publicly safe user display profile containing no phone number or email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document accessible strictly by the owner or verified administrator.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "fullName", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only immutable audit history for administrative actions and winner corrections.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "targetCollection": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "action", "actorUid", "targetCollection", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Verified administrator allowlist documents."
+    },
+    "/competitions/{competitionId}": {
+      "schema": { "$ref": "#/entities/Competition" },
+      "description": "Public competition metadata and calculated progress."
+    },
+    "/competitions/{competitionId}/publicTickets/{ticketNumber}": {
+      "schema": { "$ref": "#/entities/PublicTicket" },
+      "description": "Public ticket numbers and masked display names only (zero PII)."
+    },
+    "/winners/{winnerId}": {
+      "schema": { "$ref": "#/entities/WinnerAnnouncement" },
+      "description": "Published winner announcements and draw videos for CARAAWWAN BAHAN and history."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Non-PII public user profile."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated private customer PII strictly restricted to owner or admin."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail for competition, payment, and winner corrections."
+    }
+  }
+}
