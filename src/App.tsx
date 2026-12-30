@@ -261,6 +261,36 @@ function CaraaBirriiApp() {
       .catch(() => {});
   }, [customerToken, notifyIfAllowed]);
 
+  // Quiet automatic live refresh (every 12s + whenever user returns to the Mini App/tab)
+  useEffect(() => {
+    const refreshLive = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void loadOverview();
+      if (customerToken) {
+        api
+          .getCustomerMe(customerToken)
+          .then((res) => {
+            const list = res.notifications || [];
+            setNotifications(list);
+            notifyIfAllowed(list);
+          })
+          .catch(() => {});
+      }
+    };
+
+    const interval = window.setInterval(refreshLive, 12000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshLive();
+    };
+    window.addEventListener('focus', refreshLive);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshLive);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [loadOverview, customerToken, notifyIfAllowed]);
+
   const unreadNotifications = notifications.filter((n) => !n.read);
   const topAlert = unreadNotifications.find(
     (n) => (n.type === 'winner' || n.type === 'payment_approved') && n.id !== dismissedBannerId

@@ -134,37 +134,57 @@ export function AdminDashboardView({
     api.getAdminStatus().then(setStatus).catch(() => {});
   }, []);
 
-  const loadDashboard = async (token: string) => {
-    setLoadingDash(true);
+  const loadDashboard = async (token: string, silent = false) => {
+    if (!silent) setLoadingDash(true);
     try {
       const data = await api.getAdminDashboard(token);
       setDashboard(data);
-      setLimitInput(String(data.maxTicketLimit));
-      setTelebirrInput(data.paymentAccounts.telebirr);
-      setTelebirrNameInput(data.paymentAccounts.telebirrName);
-      setCbeInput(data.paymentAccounts.cbeBank);
-      setCbeNameInput(data.paymentAccounts.cbeBankName);
+      if (!silent) {
+        setLimitInput(String(data.maxTicketLimit));
+        setTelebirrInput(data.paymentAccounts.telebirr);
+        setTelebirrNameInput(data.paymentAccounts.telebirrName);
+        setCbeInput(data.paymentAccounts.cbeBank);
+        setCbeNameInput(data.paymentAccounts.cbeBankName);
 
-      if (!drawCompId && data.competitions.length > 0) {
-        setDrawCompId(data.competitions[0].id);
-        setDrawPrizeAmount(String(data.competitions[0].prizeTiers?.[0]?.amount || data.competitions[0].prizeAmount));
+        if (!drawCompId && data.competitions.length > 0) {
+          setDrawCompId(data.competitions[0].id);
+          setDrawPrizeAmount(
+            String(data.competitions[0].prizeTiers?.[0]?.amount || data.competitions[0].prizeAmount)
+          );
+        }
+
+        // Default tab to first allowed tab for this admin's role
+        const role = data.currentAdmin.role;
+        if (role === 'PAYMENT_ADMIN') setTab('payments');
+        else if (role === 'VIDEO_ADMIN') setTab('draw');
       }
-
-      // Default tab to first allowed tab for this admin's role
-      const role = data.currentAdmin.role;
-      if (role === 'PAYMENT_ADMIN') setTab('payments');
-      else if (role === 'VIDEO_ADMIN') setTab('draw');
     } catch (err) {
-      setBannerErr(err instanceof Error ? err.message : 'Daataa bulchaa fe\'uu hin dandeenye.');
+      if (!silent) {
+        setBannerErr(err instanceof Error ? err.message : 'Daataa bulchaa fe\'uu hin dandeenye.');
+      }
     } finally {
-      setLoadingDash(false);
+      if (!silent) setLoadingDash(false);
     }
   };
 
   useEffect(() => {
-    if (adminToken) {
-      void loadDashboard(adminToken);
-    }
+    if (!adminToken) return;
+    void loadDashboard(adminToken, false);
+    const syncAdmin = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void loadDashboard(adminToken, true);
+    };
+    const interval = window.setInterval(syncAdmin, 15000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncAdmin();
+    };
+    window.addEventListener('focus', syncAdmin);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncAdmin);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [adminToken]);
 
   const toDatetimeLocal = (iso: string) => {

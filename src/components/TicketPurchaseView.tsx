@@ -81,26 +81,65 @@ export function TicketPurchaseView({
   const [success, setSuccess] = useState<string | null>(null);
   const paymentPanelRef = useRef<HTMLFormElement | null>(null);
   const gridPanelRef = useRef<HTMLDivElement | null>(null);
+  const selectedRef = useRef<string[]>([]);
 
-  const loadTickets = useCallback(async () => {
-    if (!competition) return;
-    setLoading(true);
-    try {
-      const data = await api.getCompetitionDetail(competition.id);
-      setPublicTickets(data.publicTickets);
-    } catch {
-      // Quiet fallback
-    } finally {
-      setLoading(false);
-    }
-  }, [competition]);
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+
+  const competitionId = competition?.id || null;
+
+  const loadTickets = useCallback(
+    async (silent = false) => {
+      if (!competitionId) return;
+      if (!silent) setLoading(true);
+      try {
+        const data = await api.getCompetitionDetail(competitionId);
+        setPublicTickets(data.publicTickets);
+        const takenSet = new Set(data.publicTickets.map((t) => t.ticketNumber));
+        const currentSelected = selectedRef.current;
+        const dropped = currentSelected.filter((num) => takenSet.has(num));
+        if (dropped.length > 0) {
+          setSelected((prev) => prev.filter((num) => !takenSet.has(num)));
+          setError(
+            `Lakkoofsi ${dropped.map((n) => `#${n}`).join(', ')} amma nama biraatiin qabameera. Maaloo lakkoofsa banaa biraa filadhaa.`
+          );
+        }
+      } catch {
+        // Quiet fallback
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [competitionId]
+  );
 
   useEffect(() => {
     setSelected([]);
     setError(null);
     setSuccess(null);
-    void loadTickets();
+    void loadTickets(false);
   }, [loadTickets]);
+
+  // Quiet live auto-refresh so newly taken/approved tickets appear automatically for everyone
+  useEffect(() => {
+    if (!competitionId) return;
+    const syncLive = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void loadTickets(true);
+    };
+    const interval = window.setInterval(syncLive, 10000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncLive();
+    };
+    window.addEventListener('focus', syncLive);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncLive);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [competitionId, loadTickets]);
 
   const ticketMap = useMemo(() => {
     const map = new Map<string, PublicTicket>();
