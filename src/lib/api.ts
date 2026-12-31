@@ -311,6 +311,28 @@ export const api = {
       body: payload,
       token,
     }),
+
+  getBackupSnapshot: (token: string) =>
+    apiRequest<Record<string, unknown>>('/api/admin/backup', {
+      token,
+    }),
+
+  restoreBackup: (token: string, payload: Record<string, unknown>) =>
+    apiRequest<{
+      ok: boolean;
+      restored: {
+        competitions: number;
+        customers: number;
+        tickets: number;
+        payments: number;
+        winners: number;
+        notifications: number;
+      };
+    }>('/api/admin/restore', {
+      method: 'POST',
+      body: payload,
+      token,
+    }),
 };
 
 export function formatEtb(amount: number): string {

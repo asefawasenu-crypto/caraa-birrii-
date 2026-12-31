@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, CheckCircle2, LogOut, Phone, Ticket, Trophy, XCircle } from 'lucide-react';
+import { Bell, Check, CheckCircle2, Copy, LogOut, Phone, Ticket, Trophy, XCircle } from 'lucide-react';
 import { api, formatDateOm, formatEtb } from '../lib/api';
 import { hapticTap } from '../lib/telegram';
 import { useVoiceGuide } from '../lib/voiceGuide';
@@ -32,6 +32,7 @@ export function AuthAccountView({
   const [myPayments, setMyPayments] = useState<PaymentRecord[]>([]);
   const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
   const [loading, setLoading] = useState(false);
+  const [copiedTickets, setCopiedTickets] = useState(false);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
     return Notification.permission;
@@ -229,18 +230,47 @@ export function AuthAccountView({
 
       {/* My Tickets */}
       <div className="card-caraa rounded-3xl p-5 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-display text-base font-bold text-[#FAF9F3]">
             <Ticket className="w-4 h-4 text-[#F0C65C]" />
             <span>Tikeetiiwwan</span>
           </div>
-          <button
-            type="button"
-            onClick={onGoBuyTickets}
-            className="text-xs font-bold text-[#F0C65C] hover:underline cursor-pointer"
-          >
-            + Bitadhu
-          </button>
+          <div className="flex items-center gap-2.5">
+            {myTickets.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  const summary = myTickets
+                    .map(
+                      (t) =>
+                        `#${t.ticketNumber} (${t.status === 'verified' ? "Mirkanaa'e" : t.status === 'cancelled' ? 'Haqame' : 'Qabame'})`
+                    )
+                    .join(', ');
+                  void navigator.clipboard
+                    ?.writeText(`CARAA BIRRII — ${customer.fullName}: ${summary}`)
+                    .catch(() => {});
+                  setCopiedTickets(true);
+                  window.setTimeout(() => setCopiedTickets(false), 2000);
+                }}
+                className="text-[11px] font-bold text-[#C6D4CC] hover:text-[#FBE28E] inline-flex items-center gap-1 cursor-pointer"
+              >
+                {copiedTickets ? (
+                  <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedTickets ? "Koppii Ta'e" : 'Koppii'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onGoBuyTickets}
+              className="text-xs font-bold text-[#F0C65C] hover:underline cursor-pointer"
+            >
+              + Bitadhu
+            </button>
+          </div>
         </div>
 
         {loading ? (

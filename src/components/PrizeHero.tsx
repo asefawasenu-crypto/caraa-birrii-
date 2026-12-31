@@ -152,9 +152,34 @@ export function PrizeHero({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between pt-2 border-t border-[#A7F3D0]/10 font-mono text-xs tabular-nums">
-                  <span className="text-[#8BA697]">1 {ui.tickets}</span>
-                  <span className="text-[#FAF9F3] font-bold">{formatEtb(competition.ticketPrice)}</span>
+                <div className="space-y-2 pt-2 border-t border-[#A7F3D0]/10 font-mono text-xs tabular-nums">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#8BA697]">1 {ui.tickets}</span>
+                    <span className="text-[#FAF9F3] font-bold">{formatEtb(competition.ticketPrice)}</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#05140D] border border-[#A7F3D0]/12 overflow-hidden flex">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#10B981] to-[#34D399] transition-all duration-500"
+                      style={{ width: `${Math.min(100, competition.percentSold)}%` }}
+                    />
+                    <div
+                      className="h-full bg-[#F0C65C]/65 transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          100 - competition.percentSold,
+                          (competition.pendingTickets / Math.max(1, competition.totalTickets)) * 100
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="text-[#34D399] font-semibold">
+                      Gurgurame {competition.soldTickets}
+                    </span>
+                    <span className="text-[#F0C65C] font-semibold">
+                      Hafe {competition.remainingTickets}/{competition.totalTickets}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

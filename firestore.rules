@@ -139,6 +139,27 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAdminBackup(data, backupId) {
+      return data.keys().hasAll(['id', 'schemaVersion', 'actorUid', 'maxTicketLimit', 'paymentAccounts', 'counts', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'schemaVersion', 'actorUid', 'maxTicketLimit', 'paymentAccounts', 'counts', 'updatedAt']) &&
+        data.id is string && data.id == backupId && isValidId(data.id) &&
+        data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 10 &&
+        data.actorUid is string && data.actorUid == request.auth.uid && isValidId(data.actorUid) &&
+        data.maxTicketLimit is number && data.maxTicketLimit >= 100 && data.maxTicketLimit <= 10000 &&
+        data.paymentAccounts is map && data.paymentAccounts.keys().size() <= 8 &&
+        data.counts is map && data.counts.keys().size() <= 12 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBackupRecord(data, recordId) {
+      return data.keys().hasAll(['id', 'kind', 'data', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'kind', 'data', 'updatedAt']) &&
+        data.id is string && data.id == recordId && isValidId(data.id) &&
+        data.kind in ['competition', 'customer', 'ticket', 'payment', 'winner', 'notification'] &&
+        data.data is map && data.data.keys().size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /admins/{adminUid} {
@@ -241,6 +262,37 @@ service cloud.firestore {
         isValidAuditLog(incoming(), logId) && incoming().createdAt == request.time;
       // Immutable append-only audit trail
       allow update, delete: if false;
+    }
+
+    match /adminBackups/{backupId} {
+      allow get: if isValidId(backupId) && isOwnerEmail();
+      allow list: if isOwnerEmail();
+      allow create: if isValidId(backupId) && isOwnerEmail() &&
+        isValidAdminBackup(incoming(), backupId) && incoming().updatedAt == request.time;
+      allow update: if isValidId(backupId) && isValidAdminBackup(incoming(), backupId) && isOwnerEmail() &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'schemaVersion', 'actorUid', 'maxTicketLimit', 'paymentAccounts', 'counts', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /records/{recordId} {
+        allow get: if isValidId(backupId) && isValidId(recordId) && isOwnerEmail();
+        allow list: if isValidId(backupId) && isOwnerEmail();
+        allow create: if isValidId(backupId) && isValidId(recordId) && isOwnerEmail() &&
+          isValidBackupRecord(incoming(), recordId) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/adminBackups/$(backupId));
+        allow update: if isValidId(backupId) && isValidId(recordId) &&
+          isValidBackupRecord(incoming(), recordId) && isOwnerEmail() &&
+          incoming().id == existing().id &&
+          incoming().kind == existing().kind &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']) &&
+          exists(/databases/$(database)/documents/adminBackups/$(backupId));
+        allow delete: if isValidId(backupId) && isValidId(recordId) && isOwnerEmail();
+      }
     }
   }
 }

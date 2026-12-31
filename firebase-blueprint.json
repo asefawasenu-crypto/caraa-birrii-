@@ -314,6 +314,67 @@
         }
       },
       "required": ["id", "action", "actorUid", "targetCollection", "targetId", "summary", "createdAt"]
+    },
+    "AdminBackup": {
+      "title": "AdminBackup",
+      "description": "Owner-only cloud backup metadata snapshot (settings and record counts, no JSON strings or base64 blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "number"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maxTicketLimit": {
+          "type": "number"
+        },
+        "paymentAccounts": {
+          "type": "object"
+        },
+        "counts": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "schemaVersion", "actorUid", "maxTicketLimit", "paymentAccounts", "counts", "updatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Owner-only normalized backup record stored as a native Firestore map under an AdminBackup parent document.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["competition", "customer", "ticket", "payment", "winner", "notification"]
+        },
+        "data": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "kind", "data", "updatedAt"]
     }
   },
   "firestore": {
@@ -344,6 +405,14 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Append-only audit trail for competition, payment, and winner corrections."
+    },
+    "/adminBackups/{backupId}": {
+      "schema": { "$ref": "#/entities/AdminBackup" },
+      "description": "Owner-only cloud recovery snapshot metadata and global settings."
+    },
+    "/adminBackups/{backupId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Owner-only cloud recovery records stored as compact native maps."
     }
   }
 }

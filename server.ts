@@ -26,9 +26,17 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DATA_DIR = path.resolve(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'caraa-birrii.json');
-const UPLOADS_DIR = path.resolve(__dirname, 'public', 'uploads');
+const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : path.resolve(__dirname, 'data');
+const DB_FILE = process.env.DB_FILE?.trim()
+  ? path.resolve(process.env.DB_FILE.trim())
+  : path.join(DATA_DIR, 'caraa-birrii.json');
+const UPLOADS_DIR = process.env.UPLOADS_DIR?.trim()
+  ? path.resolve(process.env.UPLOADS_DIR.trim())
+  : process.env.DATA_DIR?.trim()
+    ? path.join(DATA_DIR, 'uploads')
+    : path.resolve(__dirname, 'public', 'uploads');
 const TTS_CACHE_DIR = path.join(DATA_DIR, 'tts-cache');
 
 // Shared server-side Gemini client for fast live-context voice assistant answers
@@ -166,6 +174,12 @@ function verifyTelegramInitData(initData: string): {
     const a = Buffer.from(receivedHash, 'hex');
     const b = Buffer.from(computedHash, 'hex');
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    // Reject stale initData older than 24 hours to prevent replay attacks
+    const authDateSec = Number(params.get('auth_date') || '0');
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(authDateSec) || authDateSec <= 0 || Math.abs(nowSec - authDateSec) > 86400) {
+      return null;
+    }
     const rawUser = params.get('user');
     if (!rawUser) return null;
     const user = JSON.parse(rawUser) as { id?: number | string; username?: string; photo_url?: string };
@@ -1134,6 +1148,7 @@ async function startServer() {
     res.status(isNew ? 201 : 200).json({
       token,
       isNew,
+      telegramVerified: Boolean(verifiedTg),
       customer: {
         id: customer.id,
         fullName: customer.fullName,
@@ -2680,11 +2695,12 @@ async function startServer() {
     }
   );
 
-  // --- SUPER_ADMIN ONLY: DATABASE BACKUP ---
+  // --- SUPER_ADMIN ONLY: DATABASE BACKUP & RESTORE ---
 
   app.get('/api/admin/backup', requireAdminRoles(['SUPER_ADMIN']), (_req, res) => {
     const db = loadDb();
     const sanitized = {
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       app: 'CARAA BIRRII',
       maxTicketLimit: db.maxTicketLimit,
@@ -2695,11 +2711,320 @@ async function startServer() {
       tickets: db.tickets,
       payments: db.payments,
       winners: db.winners,
+      notifications: db.notifications,
       auditLogs: db.auditLogs,
     };
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename="caraa-birrii-backup-${Date.now()}.json"`);
     res.send(JSON.stringify(sanitized, null, 2));
+  });
+
+  app.post('/api/admin/restore', requireAdminRoles(['SUPER_ADMIN']), (req: AuthRequest, res) => {
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Faayila backup sirrii hin taane.' });
+      return;
+    }
+
+    if (
+      !Array.isArray(body.competitions) ||
+      !Array.isArray(body.customers) ||
+      !Array.isArray(body.tickets) ||
+      !Array.isArray(body.payments) ||
+      !Array.isArray(body.winners)
+    ) {
+      res.status(400).json({
+        error: 'Faayilli backup kun tarree competitions, customers, tickets, payments fi winners qabaachuu qaba.',
+      });
+      return;
+    }
+
+    const safeStr = (v: unknown, max: number, fallback = ''): string =>
+      typeof v === 'string' ? v.trim().slice(0, max) : fallback;
+    const safeId = (v: unknown): string => {
+      const s = safeStr(v, 128);
+      return /^[a-zA-Z0-9_\-]+$/.test(s) ? s : '';
+    };
+    const safeIso = (v: unknown): string => {
+      const s = safeStr(v, 64);
+      if (!s) return new Date().toISOString();
+      return Number.isNaN(new Date(s).getTime()) ? new Date().toISOString() : s;
+    };
+    const safeNum = (v: unknown, fallback = 0, min = 0, max = 100_000_000): number => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, n));
+    };
+    const safeImageUrl = (v: unknown): string => {
+      const s = safeStr(v, 500);
+      if (!s) return '';
+      if (isSafeUrl(s)) return s;
+      return '';
+    };
+
+    const currentDb = loadDb();
+
+    const maxTicketLimit = Math.round(safeNum(body.maxTicketLimit, currentDb.maxTicketLimit, 100, 10000));
+    const rawPayAcc = (body.paymentAccounts || {}) as Record<string, unknown>;
+    const paymentAccounts: PaymentAccounts = {
+      telebirr: safeStr(rawPayAcc.telebirr, 40, currentDb.paymentAccounts.telebirr),
+      telebirrName: safeStr(rawPayAcc.telebirrName, 120, currentDb.paymentAccounts.telebirrName),
+      cbeBank: safeStr(rawPayAcc.cbeBank, 60, currentDb.paymentAccounts.cbeBank),
+      cbeBankName: safeStr(rawPayAcc.cbeBankName, 120, currentDb.paymentAccounts.cbeBankName),
+    };
+
+    const allowedCompStatuses = new Set<CompetitionStatus>(['upcoming', 'open', 'closed', 'drawn', 'published']);
+    const restoredCompetitions: StoredCompetition[] = body.competitions
+      .slice(0, 200)
+      .map((item) => {
+        const c = (item || {}) as Record<string, unknown>;
+        const id = safeId(c.id);
+        if (!id) return null;
+        const statusRaw = safeStr(c.status, 32, 'open') as CompetitionStatus;
+        return normalizeCompetition({
+          id,
+          title: safeStr(c.title, 160, 'Dorgommii'),
+          description: safeStr(c.description, 1000, ''),
+          prizeAmount: safeNum(c.prizeAmount, 10000, 0),
+          prizeTiers: Array.isArray(c.prizeTiers) ? (c.prizeTiers as PrizeTier[]).slice(0, 3) : undefined,
+          currency: 'ETB',
+          prizeImageUrl: safeImageUrl(c.prizeImageUrl),
+          ticketPrice: safeNum(c.ticketPrice, 200, 1),
+          startNumber: Math.round(safeNum(c.startNumber, 1, 1, 100000)),
+          endNumber: Math.round(safeNum(c.endNumber, 100, 1, 100000)),
+          totalTickets: Math.round(safeNum(c.totalTickets, 100, 1, 100000)),
+          openingDate: safeIso(c.openingDate),
+          closingDate: safeIso(c.closingDate),
+          drawDate: safeIso(c.drawDate),
+          status: allowedCompStatuses.has(statusRaw) ? statusRaw : 'open',
+          createdAt: safeIso(c.createdAt),
+          updatedAt: safeIso(c.updatedAt),
+        });
+      })
+      .filter((x): x is StoredCompetition => Boolean(x));
+
+    const existingCustomerHashes = new Map(currentDb.customers.map((c) => [c.id, c.passwordHash]));
+    const restoredCustomers: StoredCustomer[] = [];
+    for (const item of body.customers.slice(0, 5000)) {
+      const c = (item || {}) as Record<string, unknown>;
+      const id = safeId(c.id);
+      const phone = normalizeEthiopianPhone(safeStr(c.phone, 30)) || safeStr(c.phone, 30);
+      const fullName = safeStr(c.fullName, 120);
+      if (!id || !phone || !fullName) continue;
+      restoredCustomers.push({
+        id,
+        fullName,
+        publicDisplayName: safeStr(c.publicDisplayName, 120) || maskPublicName(fullName),
+        phone,
+        phoneVerified: Boolean(c.phoneVerified),
+        telegramUserId: safeStr(c.telegramUserId, 32) || undefined,
+        telegramUsername: safeStr(c.telegramUsername, 64) || undefined,
+        avatarUrl: sanitizeHttpsUrl(c.avatarUrl),
+        passwordHash: existingCustomerHashes.get(id) || hashPassword(crypto.randomBytes(32).toString('hex')),
+        createdAt: safeIso(c.createdAt),
+      });
+    }
+
+    const allowedTicketStatuses = new Set<TicketStatus>(['pending', 'verified', 'cancelled']);
+    const restoredTickets: TicketRecord[] = [];
+    for (const item of body.tickets.slice(0, 20000)) {
+      const t = (item || {}) as Record<string, unknown>;
+      const id = safeId(t.id);
+      const competitionId = safeId(t.competitionId);
+      const customerId = safeId(t.customerId);
+      const ticketNumber = safeStr(t.ticketNumber, 32);
+      if (!id || !competitionId || !customerId || !/^[a-zA-Z0-9_\-]+$/.test(ticketNumber)) continue;
+      const st = safeStr(t.status, 32, 'pending') as TicketStatus;
+      restoredTickets.push({
+        id,
+        competitionId,
+        competitionTitle: safeStr(t.competitionTitle, 160, 'CARAA BIRRII'),
+        ticketNumber,
+        customerId,
+        customerPublicName: safeStr(t.customerPublicName, 120) || safeStr(t.publicName, 120, 'Maamila'),
+        paymentId: safeId(t.paymentId) || safeStr(t.paymentId, 128),
+        price: safeNum(t.price, 200, 1),
+        status: allowedTicketStatuses.has(st) ? st : 'pending',
+        createdAt: safeIso(t.createdAt),
+        updatedAt: safeIso(t.updatedAt),
+      });
+    }
+
+    const allowedPayMethods = new Set<PaymentMethod>(['telebirr', 'cbe_birr', 'bank_transfer', 'chapa']);
+    const restoredPayments: PaymentRecord[] = [];
+    for (const item of body.payments.slice(0, 10000)) {
+      const p = (item || {}) as Record<string, unknown>;
+      const id = safeId(p.id);
+      const competitionId = safeId(p.competitionId);
+      const customerId = safeId(p.customerId);
+      if (!id || !competitionId || !customerId) continue;
+      const rawMethod = safeStr(p.method, 32, 'telebirr') as PaymentMethod;
+      const st = safeStr(p.status, 32, 'pending') as TicketStatus;
+      const ticketNumbers = Array.isArray(p.ticketNumbers)
+        ? p.ticketNumbers.slice(0, 50).map((n) => safeStr(n, 32)).filter(Boolean)
+        : [];
+      const rawCheck = p.receiptCheck && typeof p.receiptCheck === 'object'
+        ? (p.receiptCheck as Record<string, unknown>)
+        : null;
+      restoredPayments.push({
+        id,
+        competitionId,
+        competitionTitle: safeStr(p.competitionTitle, 160, 'CARAA BIRRII'),
+        customerId,
+        ticketNumbers,
+        amount: safeNum(p.amount, 0, 0),
+        method: allowedPayMethods.has(rawMethod) ? rawMethod : 'telebirr',
+        reference: safeStr(p.reference, 120, ''),
+        screenshotUrl: safeImageUrl(p.screenshotUrl) || undefined,
+        screenshotHash: safeStr(p.screenshotHash, 128) || undefined,
+        receiptCheck: rawCheck
+          ? {
+              provider: safeStr(rawCheck.provider, 80, ''),
+              detectedAmount: safeNum(rawCheck.detectedAmount, 0, 0),
+              detectedRecipient: safeStr(rawCheck.detectedRecipient, 120, ''),
+              detectedRef: safeStr(rawCheck.detectedRef, 120) || undefined,
+              statusText: safeStr(rawCheck.statusText, 120, ''),
+              verifiedAt: safeIso(rawCheck.verifiedAt),
+            }
+          : undefined,
+        status: allowedTicketStatuses.has(st) ? st : 'pending',
+        createdAt: safeIso(p.createdAt),
+        verifiedAt: typeof p.verifiedAt === 'string' && p.verifiedAt ? safeIso(p.verifiedAt) : undefined,
+        verifiedBy: safeStr(p.verifiedBy, 120) || undefined,
+        note: safeStr(p.note, 500) || undefined,
+      });
+    }
+
+    const restoredWinners: StoredWinner[] = [];
+    for (const item of body.winners.slice(0, 500)) {
+      const w = (item || {}) as Record<string, unknown>;
+      const id = safeId(w.id);
+      const competitionId = safeId(w.competitionId);
+      if (!id || !competitionId) continue;
+      const status: StoredWinner['status'] = safeStr(w.status, 24) === 'corrected' ? 'corrected' : 'published';
+      const rankRaw = Number(w.prizeRank);
+      const prizeRank = rankRaw === 1 || rankRaw === 2 || rankRaw === 3 ? (rankRaw as 1 | 2 | 3) : undefined;
+      restoredWinners.push({
+        id,
+        competitionId,
+        competitionTitle: safeStr(w.competitionTitle, 160, 'CARAA BIRRII'),
+        winningTicketNumber: safeStr(w.winningTicketNumber, 32, '001'),
+        ticketId: safeStr(w.ticketId, 128, ''),
+        winnerPublicName: safeStr(w.winnerPublicName, 120, 'Mo\'ataa'),
+        winnerFullName: safeStr(w.winnerFullName, 120, 'Mo\'ataa'),
+        winnerPhone: safeStr(w.winnerPhone, 30, ''),
+        prizeAmount: safeNum(w.prizeAmount, 0, 0),
+        prizeRank,
+        prizeLabel: safeStr(w.prizeLabel, 80) || undefined,
+        drawDate: safeIso(w.drawDate),
+        drawVideoUrl: safeImageUrl(w.drawVideoUrl),
+        status,
+        publishedAt: safeIso(w.publishedAt),
+        revision: Math.max(1, Math.round(safeNum(w.revision, 1, 1, 1000))),
+        correctionReason: safeStr(w.correctionReason, 400) || undefined,
+      });
+    }
+
+    const restoredNotifications: StoredNotification[] = [];
+    if (Array.isArray(body.notifications)) {
+      for (const item of body.notifications.slice(0, 5000)) {
+        const n = (item || {}) as Record<string, unknown>;
+        const id = safeId(n.id);
+        const customerId = safeId(n.customerId);
+        if (!id || !customerId) continue;
+        const tRaw = safeStr(n.type, 32);
+        const type: StoredNotification['type'] =
+          tRaw === 'winner' || tRaw === 'payment_rejected' ? tRaw : 'payment_approved';
+        restoredNotifications.push({
+          id,
+          customerId,
+          type,
+          title: safeStr(n.title, 160, 'Beeksisa'),
+          message: safeStr(n.message, 600, ''),
+          smsText: safeStr(n.smsText, 600, ''),
+          ticketNumbers: Array.isArray(n.ticketNumbers)
+            ? n.ticketNumbers.slice(0, 50).map((t) => safeStr(t, 32)).filter(Boolean)
+            : [],
+          amount: typeof n.amount === 'number' ? safeNum(n.amount, 0, 0) : undefined,
+          read: Boolean(n.read),
+          createdAt: safeIso(n.createdAt),
+        });
+      }
+    } else {
+      restoredNotifications.push(...currentDb.notifications);
+    }
+
+    const allowedActorRoles = new Set<NonNullable<AuditLog['actorRole']>>([
+      'SUPER_ADMIN',
+      'ADMIN',
+      'PAYMENT_ADMIN',
+      'VIDEO_ADMIN',
+      'customer',
+      'system',
+    ]);
+    const restoredAuditLogs: AuditLog[] = [];
+    if (Array.isArray(body.auditLogs)) {
+      for (const item of body.auditLogs.slice(0, 2000)) {
+        const l = (item || {}) as Record<string, unknown>;
+        const id = safeId(l.id);
+        if (!id) continue;
+        const roleRaw = safeStr(l.actorRole, 40) as NonNullable<AuditLog['actorRole']>;
+        restoredAuditLogs.push({
+          id,
+          action: safeStr(l.action, 80, 'RESTORED_EVENT'),
+          actor: safeStr(l.actor, 128, 'system'),
+          actorName: safeStr(l.actorName, 120) || undefined,
+          actorRole: allowedActorRoles.has(roleRaw) ? roleRaw : undefined,
+          targetType: safeStr(l.targetType, 64, 'system'),
+          targetId: safeStr(l.targetId, 128, ''),
+          summary: safeStr(l.summary, 500, ''),
+          createdAt: safeIso(l.createdAt),
+        });
+      }
+    } else {
+      restoredAuditLogs.push(...currentDb.auditLogs);
+    }
+
+    // Never drop owner auth or existing admin password hashes during restore
+    const nextDb: DatabaseSchema = {
+      adminPasswordHash: currentDb.adminPasswordHash,
+      ownerFullName: currentDb.ownerFullName,
+      maxTicketLimit,
+      paymentAccounts,
+      admins: currentDb.admins,
+      competitions: restoredCompetitions,
+      customers: restoredCustomers,
+      tickets: restoredTickets,
+      payments: restoredPayments,
+      winners: restoredWinners,
+      notifications: restoredNotifications,
+      auditLogs: restoredAuditLogs,
+      otps: currentDb.otps,
+    };
+
+    addAuditLog(nextDb, {
+      action: 'DATABASE_RESTORED',
+      actor: req.adminSession!.id,
+      actorName: req.adminSession!.fullName,
+      actorRole: req.adminSession!.role,
+      targetType: 'system',
+      targetId: 'database',
+      summary: `Backup deebifameera: dorgommii ${restoredCompetitions.length}, maamila ${restoredCustomers.length}, tikeetii ${restoredTickets.length}, kaffaltii ${restoredPayments.length}, mo'ataa ${restoredWinners.length}.`,
+    });
+
+    saveDb(nextDb);
+
+    res.json({
+      ok: true,
+      restored: {
+        competitions: restoredCompetitions.length,
+        customers: restoredCustomers.length,
+        tickets: restoredTickets.length,
+        payments: restoredPayments.length,
+        winners: restoredWinners.length,
+        notifications: restoredNotifications.length,
+      },
+    });
   });
 
   // --- CACHED GEMINI TTS VOICE GUIDANCE (Afaan Oromoo / Amharic / English) ---

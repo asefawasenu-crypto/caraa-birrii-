@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  CloudDownload,
+  CloudUpload,
   Copy,
   Download,
   Eye,
@@ -19,7 +21,12 @@ import {
 } from 'lucide-react';
 import { api, fileToDataUrl, formatDateOm, formatEtb } from '../lib/api';
 import { auth, signInAdminWithGoogle, signOutFirebase } from '../lib/firebase';
-import { syncCompetitionToFirestore, syncWinnerToFirestore } from '../lib/firestoreSync';
+import {
+  loadFullBackupFromFirestore,
+  saveFullBackupToFirestore,
+  syncCompetitionToFirestore,
+  syncWinnerToFirestore,
+} from '../lib/firestoreSync';
 import { ProfileAvatar } from './ProfileAvatar';
 import {
   DEFAULT_PRIZE_IMAGE,
@@ -68,7 +75,17 @@ export function AdminDashboardView({
   const [bannerErr, setBannerErr] = useState<string | null>(null);
   const [lastSms, setLastSms] = useState<SmsDispatchInfo | null>(null);
   const [smsCopied, setSmsCopied] = useState(false);
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | 'pending' | 'verified' | 'cancelled'>('all');
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [customerSearch, setCustomerSearch] = useState('');
   const [firebaseEmail, setFirebaseEmail] = useState<string | null>(auth.currentUser?.email || null);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [pendingRestore, setPendingRestore] = useState<{
+    source: 'json' | 'firestore';
+    label: string;
+    payload: Record<string, unknown>;
+  } | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
 
   // Competition & ticket range form state
   const [editingCompId, setEditingCompId] = useState<string | null>(null);
@@ -602,6 +619,105 @@ export function AdminDashboardView({
     }
   };
 
+  const handleCloudBackup = async () => {
+    if (!adminToken) return;
+    setBannerErr(null);
+    setBannerMsg(null);
+    setCloudBusy(true);
+    try {
+      let email = firebaseEmail;
+      if (!auth.currentUser) {
+        const cred = await signInAdminWithGoogle();
+        email = cred.user.email || 'Google';
+        setFirebaseEmail(email);
+      }
+      const snapshot = await api.getBackupSnapshot(adminToken);
+      const counts = await saveFullBackupToFirestore(snapshot);
+      setBannerMsg(
+        `Backup Firestore Cloud keessatti olkaa'ameera: dorgommii ${counts.competitions}, maamila ${counts.customers}, tikeetii ${counts.tickets}, kaffaltii ${counts.payments}, mo'ataa ${counts.winners}.`
+      );
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Backup Firestore hin milkoofne.');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handlePrepareCloudRestore = async () => {
+    if (!adminToken) return;
+    setBannerErr(null);
+    setBannerMsg(null);
+    setCloudBusy(true);
+    try {
+      if (!auth.currentUser) {
+        const cred = await signInAdminWithGoogle();
+        setFirebaseEmail(cred.user.email || 'Google');
+      }
+      const payload = await loadFullBackupFromFirestore();
+      setPendingRestore({
+        source: 'firestore',
+        label: 'Firestore Cloud Backup',
+        payload,
+      });
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Firestore irraa dubbisuu hin dandeenye.');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleBackupFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBannerErr(null);
+    setBannerMsg(null);
+    try {
+      if (file.size > 25 * 1024 * 1024) {
+        throw new Error('Faayilli backup 25MB caaluu hin qabu.');
+      }
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !Array.isArray(parsed.competitions) ||
+        !Array.isArray(parsed.customers) ||
+        !Array.isArray(parsed.tickets) ||
+        !Array.isArray(parsed.payments) ||
+        !Array.isArray(parsed.winners)
+      ) {
+        throw new Error('Faayilli JSON kun backup CARAA BIRRII sirrii miti.');
+      }
+      setPendingRestore({
+        source: 'json',
+        label: file.name,
+        payload: parsed,
+      });
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Faayila backup dubbisuu hin dandeenye.');
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!adminToken || !pendingRestore) return;
+    setRestoreBusy(true);
+    setBannerErr(null);
+    setBannerMsg(null);
+    try {
+      const res = await api.restoreBackup(adminToken, pendingRestore.payload);
+      setBannerMsg(
+        `Daataan "${pendingRestore.label}" irraa deebifameera: dorgommii ${res.restored.competitions}, maamila ${res.restored.customers}, tikeetii ${res.restored.tickets}, kaffaltii ${res.restored.payments}, mo'ataa ${res.restored.winners}.`
+      );
+      setPendingRestore(null);
+      await Promise.all([loadDashboard(adminToken), onPublicDataChanged()]);
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Daataa deebisuu hin dandeenye.');
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
   // --- Admin Login / First-Run Owner Setup Gate ---
   if (!adminToken) {
     return (
@@ -793,6 +909,16 @@ export function AdminDashboardView({
                 <Download className="w-3.5 h-3.5" />
                 <span>Backup JSON</span>
               </button>
+              <label className="min-h-[40px] px-3.5 rounded-xl border border-[#A7F3D0]/18 text-xs text-[#FAF9F3] hover:bg-[#102A1F] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Restore JSON</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleBackupFileSelect}
+                  className="hidden"
+                />
+              </label>
             </>
           )}
           <button
@@ -1230,32 +1356,81 @@ export function AdminDashboardView({
       )}
 
       {/* TAB 2: PAYMENT VERIFICATION (Screenshot + Approved / Rejected) */}
-      {tab === 'payments' && dashboard && canManagePayments && (
+      {tab === 'payments' && dashboard && canManagePayments && (() => {
+        const pendingPayments = dashboard.payments.filter((p) => p.status === 'pending');
+        const verifiedPayments = dashboard.payments.filter((p) => p.status === 'verified');
+        const rejectedPayments = dashboard.payments.filter((p) => p.status === 'cancelled');
+        const approvedRevenue = verifiedPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+        const pendingRevenue = pendingPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+        const qPay = paymentSearch.trim().toLowerCase().replace(/^#/, '');
+        const visiblePayments = dashboard.payments.filter((p) => {
+          if (paymentStatusFilter !== 'all' && p.status !== paymentStatusFilter) return false;
+          if (!qPay) return true;
+          return (
+            p.customerFullName.toLowerCase().includes(qPay) ||
+            p.customerPhone.toLowerCase().includes(qPay) ||
+            p.reference.toLowerCase().includes(qPay) ||
+            (p.receiptCheck?.detectedRef || '').toLowerCase().includes(qPay) ||
+            p.ticketNumbers.some((n) => n.toLowerCase().includes(qPay))
+          );
+        });
+
+        return (
         <div className="bg-[#0B1F16] border border-[#A7F3D0]/12 rounded-2xl p-5 space-y-4">
-          {/* Status Summary Counters */}
-          <div className="grid grid-cols-3 gap-3 text-center tabular-nums">
-            <div className="rounded-xl bg-[#06160F] border border-[#F0C65C]/25 p-3">
-              <div className="font-mono text-xl font-bold text-[#F7D774]">
-                {dashboard.payments.filter((p) => p.status === 'pending').length}
+          {/* Revenue Summary */}
+          <div className="grid grid-cols-2 gap-3 tabular-nums">
+            <div className="rounded-xl bg-[#06160F] border border-[#10B981]/35 p-3.5">
+              <div className="text-[11px] text-[#8BA697]">Galii Mirkanaa&apos;e (Approved)</div>
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-[#34D399] mt-0.5">
+                {formatEtb(approvedRevenue)}
               </div>
-              <div className="text-[11px] text-[#8BA697]">Pending</div>
             </div>
-            <div className="rounded-xl bg-[#06160F] border border-[#10B981]/30 p-3">
-              <div className="font-mono text-xl font-bold text-[#34D399]">
-                {dashboard.payments.filter((p) => p.status === 'verified').length}
+            <div className="rounded-xl bg-[#06160F] border border-[#F0C65C]/30 p-3.5">
+              <div className="text-[11px] text-[#8BA697]">Mirkaneessa Eegaa (Pending)</div>
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-[#FBE28E] mt-0.5">
+                {formatEtb(pendingRevenue)}
               </div>
-              <div className="text-[11px] text-[#8BA697]">Approved</div>
-            </div>
-            <div className="rounded-xl bg-[#06160F] border border-red-500/30 p-3">
-              <div className="font-mono text-xl font-bold text-red-400">
-                {dashboard.payments.filter((p) => p.status === 'cancelled').length}
-              </div>
-              <div className="text-[11px] text-[#8BA697]">Rejected</div>
             </div>
           </div>
 
+          {/* Clickable Status Filter Counters */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center tabular-nums">
+            {[
+              { id: 'all' as const, label: 'Hunda', val: dashboard.payments.length, color: 'text-[#FAF9F3]', border: 'border-[#A7F3D0]/20' },
+              { id: 'pending' as const, label: 'Pending', val: pendingPayments.length, color: 'text-[#F7D774]', border: 'border-[#F0C65C]/30' },
+              { id: 'verified' as const, label: 'Approved', val: verifiedPayments.length, color: 'text-[#34D399]', border: 'border-[#10B981]/35' },
+              { id: 'cancelled' as const, label: 'Rejected', val: rejectedPayments.length, color: 'text-red-400', border: 'border-red-500/35' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setPaymentStatusFilter(item.id)}
+                className={`rounded-xl bg-[#06160F] border p-2.5 transition-all cursor-pointer ${
+                  paymentStatusFilter === item.id
+                    ? 'border-[#F0C65C] ring-1 ring-[#F0C65C]/60'
+                    : item.border
+                }`}
+              >
+                <div className={`font-mono text-xl font-bold ${item.color}`}>{item.val}</div>
+                <div className="text-[11px] text-[#8BA697]">{item.label}</div>
+              </button>
+            ))}
+          </div>
+
+          {/* Search Input */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#8BA697] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={paymentSearch}
+              onChange={(e) => setPaymentSearch(e.target.value)}
+              placeholder="Maqaa, bilbila, #tikeetii, ykn ref barbaadi..."
+              className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-[#06160F] border border-[#A7F3D0]/15 text-xs text-[#FAF9F3] placeholder-[#8BA697] focus:outline-none focus:border-[#F0C65C]"
+            />
+          </div>
+
           <div className="overflow-x-auto">
-            {dashboard.payments.length === 0 ? (
+            {visiblePayments.length === 0 ? (
               <p className="text-sm text-[#C6D4CC] py-6 text-center">Galmeen kaffaltii hin jiru.</p>
             ) : (
               <table className="w-full text-left text-xs">
@@ -1270,7 +1445,7 @@ export function AdminDashboardView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#A7F3D0]/8 tabular-nums">
-                  {dashboard.payments.map((p) => (
+                  {visiblePayments.map((p) => (
                     <tr key={p.id}>
                       <td className="py-3 pr-4">
                         <div className="font-medium text-[#FAF9F3]">{p.customerFullName}</div>
@@ -1421,16 +1596,77 @@ export function AdminDashboardView({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 3: PRIVATE CUSTOMERS */}
-      {tab === 'customers' && dashboard && canManagePayments && (
+      {tab === 'customers' && dashboard && canManagePayments && (() => {
+        const qCust = customerSearch.trim().toLowerCase().replace(/^#/, '');
+        const visibleCustomers = dashboard.customers.filter((c) => {
+          if (!qCust) return true;
+          return (
+            c.fullName.toLowerCase().includes(qCust) ||
+            c.publicDisplayName.toLowerCase().includes(qCust) ||
+            c.phone.toLowerCase().includes(qCust) ||
+            (c.telegramUsername || '').toLowerCase().includes(qCust) ||
+            c.ticketNumbers.some((n) => n.toLowerCase().includes(qCust))
+          );
+        });
+
+        const safeCsvCell = (raw: unknown): string => {
+          const str = String(raw ?? '');
+          const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+          return `"${neutralized.replace(/"/g, '""')}"`;
+        };
+
+        const exportCustomersCsv = () => {
+          const header = ['Maqaa Guutuu', 'Maqaa Uummataa', 'Bilbila', 'Tikeetiiwwan', 'Baasii (Birrii)', 'Guyyaa Galmee'];
+          const rows = visibleCustomers.map((c) => [
+            safeCsvCell(c.fullName),
+            safeCsvCell(c.publicDisplayName),
+            safeCsvCell(c.phone),
+            safeCsvCell(c.ticketNumbers.join(' ')),
+            safeCsvCell(c.totalSpent),
+            safeCsvCell(formatDateOm(c.createdAt)),
+          ]);
+          const csv = [header.map(safeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\n');
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `caraa-birrii-maamiltoota-${Date.now()}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+
+        return (
         <div className="bg-[#0B1F16] border border-[#A7F3D0]/12 rounded-2xl p-5 overflow-x-auto space-y-3">
-          <div className="text-xs text-[#F0C65C]">
-            Ilaalcha Iccitii Bulchaa — Lakkoofsi bilbilaa kun uummata duratti matumaa hin mul'atu.
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="text-xs text-[#F0C65C]">
+              Ilaalcha Iccitii Bulchaa — Lakkoofsi bilbilaa kun uummata duratti matumaa hin mul&apos;atu.
+            </div>
+            <button
+              type="button"
+              onClick={exportCustomersCsv}
+              disabled={visibleCustomers.length === 0}
+              className="min-h-[36px] px-3.5 rounded-xl border border-[#F0C65C]/40 text-xs font-bold text-[#FBE28E] hover:bg-[#102A1F] inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV Buusi</span>
+            </button>
           </div>
-          {dashboard.customers.length === 0 ? (
-            <p className="text-sm text-[#C6D4CC] py-6 text-center">Maamilli galmaa'e hin jiru.</p>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#8BA697] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={customerSearch}
+              onChange={(e) => setCustomerSearch(e.target.value)}
+              placeholder="Maqaa, bilbila, ykn #tikeetii barbaadi..."
+              className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-[#06160F] border border-[#A7F3D0]/15 text-xs text-[#FAF9F3] placeholder-[#8BA697] focus:outline-none focus:border-[#F0C65C]"
+            />
+          </div>
+          {visibleCustomers.length === 0 ? (
+            <p className="text-sm text-[#C6D4CC] py-6 text-center">Maamilli hin argamne.</p>
           ) : (
             <table className="w-full text-left text-xs">
               <thead className="text-[#8BA697] border-b border-[#A7F3D0]/12">
@@ -1444,7 +1680,7 @@ export function AdminDashboardView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#A7F3D0]/8 tabular-nums">
-                {dashboard.customers.map((c) => (
+                {visibleCustomers.map((c) => (
                   <tr key={c.id}>
                     <td className="py-3 pr-4">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -1472,7 +1708,8 @@ export function AdminDashboardView({
             </table>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 4: PHYSICAL WINNER SELECTION & VIDEO ANNOUNCEMENTS */}
       {tab === 'draw' && dashboard && canManageVideo && (
@@ -1883,50 +2120,135 @@ export function AdminDashboardView({
         </div>
       )}
 
+      {/* Inline Restore Confirmation (no browser confirm popups) */}
+      {isSuperAdmin && pendingRestore && (
+        <div className="bg-[#102A1F] border border-[#F0C65C]/45 rounded-2xl p-5 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="font-display text-base font-bold text-[#F0C65C]">
+                Daataa Backup Deebisuu Mirkaneessi
+              </h3>
+              <p className="text-xs text-[#C6D4CC]">
+                Madda: <span className="text-[#FAF9F3] font-semibold">{pendingRestore.label}</span>.
+                Daataan ammaa bakka kanatti ni jijjiirama (jechi darbii bulchaa hin badu).
+              </p>
+              <div className="flex flex-wrap gap-3 pt-1 text-xs text-[#A7F3D0] tabular-nums">
+                <span>Dorgommii: {Array.isArray(pendingRestore.payload.competitions) ? pendingRestore.payload.competitions.length : 0}</span>
+                <span>Maamila: {Array.isArray(pendingRestore.payload.customers) ? pendingRestore.payload.customers.length : 0}</span>
+                <span>Tikeetii: {Array.isArray(pendingRestore.payload.tickets) ? pendingRestore.payload.tickets.length : 0}</span>
+                <span>Kaffaltii: {Array.isArray(pendingRestore.payload.payments) ? pendingRestore.payload.payments.length : 0}</span>
+                <span>Mo&apos;ataa: {Array.isArray(pendingRestore.payload.winners) ? pendingRestore.payload.winners.length : 0}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingRestore(null)}
+              className="p-1.5 rounded-lg text-[#C6D4CC] hover:text-[#FAF9F3] cursor-pointer"
+              aria-label="Cufi"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={restoreBusy}
+              onClick={handleConfirmRestore}
+              className="min-h-[40px] px-4 rounded-xl bg-[#F0C65C] text-[#030F0A] text-xs font-bold hover:bg-[#F7D774] disabled:opacity-60 cursor-pointer"
+            >
+              {restoreBusy ? 'Deebisamaa jira...' : 'Eeyyee, Deebisi'}
+            </button>
+            <button
+              type="button"
+              disabled={restoreBusy}
+              onClick={() => setPendingRestore(null)}
+              className="min-h-[40px] px-4 rounded-xl border border-[#A7F3D0]/18 text-xs text-[#C6D4CC] hover:text-[#FAF9F3] cursor-pointer"
+            >
+              Dhiisi
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* TAB 6: AUDIT LOGS & ADMIN ACTIVITY REVIEW */}
       {tab === 'audit' && dashboard && (
-        <div className="bg-[#0B1F16] border border-[#A7F3D0]/12 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="font-display text-lg font-bold text-[#FAF9F3]">
-              Galmee Auditii &amp; Sochii Bulchootaa
-            </h2>
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              {isSuperAdmin && (
-                <select
-                  value={auditFilterActor}
-                  onChange={(e) => setAuditFilterActor(e.target.value)}
-                  className="min-h-[36px] px-3 rounded-lg bg-[#06160F] border border-[#A7F3D0]/18 text-xs text-[#FAF9F3]"
+        <div className="space-y-5">
+          {isSuperAdmin && (
+            <div className="bg-[#0B1F16] border border-[#F0C65C]/25 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h2 className="font-display text-base font-bold text-[#FAF9F3]">
+                  Kuusaa Cloud &amp; Backup (Firestore)
+                </h2>
+                <p className="text-xs text-[#C6D4CC] max-w-xl">
+                  Daataa maamilaa, tikeetii, kaffaltii fi mo&apos;attoota Firestore keessatti akka hin badne olkaa&apos;i ykn yeroo barbaadde deebisi.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={handleCloudBackup}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#10B981] text-[#030F0A] text-xs font-bold hover:bg-[#34D399] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <option value="all">Bulchoota Hunda</option>
-                  <option value="admin-owner">Owner (SUPER ADMIN)</option>
-                  {dashboard.admins.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.fullName} ({a.role})
-                    </option>
-                  ))}
-                </select>
+                  <CloudUpload className="w-4 h-4" />
+                  <span>{cloudBusy ? 'Hojjechaa jira...' : 'Cloud Backup'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={handlePrepareCloudRestore}
+                  className="min-h-[40px] px-4 rounded-xl border border-[#F0C65C]/40 text-[#F0C65C] text-xs font-semibold hover:bg-[#102A1F] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <CloudDownload className="w-4 h-4" />
+                  <span>Cloud Restore</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="bg-[#0B1F16] border border-[#A7F3D0]/12 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-bold text-[#FAF9F3]">
+                Galmee Auditii &amp; Sochii Bulchootaa
+              </h2>
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                {isSuperAdmin && (
+                  <select
+                    value={auditFilterActor}
+                    onChange={(e) => setAuditFilterActor(e.target.value)}
+                    className="min-h-[36px] px-3 rounded-lg bg-[#06160F] border border-[#A7F3D0]/18 text-xs text-[#FAF9F3]"
+                  >
+                    <option value="all">Bulchoota Hunda</option>
+                    <option value="admin-owner">Owner (SUPER ADMIN)</option>
+                    {dashboard.admins.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.fullName} ({a.role})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+            <div className="divide-y divide-[#A7F3D0]/8 text-xs">
+              {filteredLogs.length === 0 ? (
+                <p className="py-6 text-center text-[#8BA697]">Sochiin galmaa'e hin jiru.</p>
+              ) : (
+                filteredLogs.map((log) => (
+                  <div key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="font-mono text-[#F0C65C] mr-2">{log.action}</span>
+                      {log.actorName && (
+                        <span className="text-[#10B981] mr-2">
+                          [{log.actorName}{log.actorRole ? ` · ${log.actorRole}` : ''}]
+                        </span>
+                      )}
+                      <span className="text-[#FAF9F3]">{log.summary}</span>
+                    </div>
+                    <span className="text-[#8BA697] tabular-nums whitespace-nowrap">{formatDateOm(log.createdAt)}</span>
+                  </div>
+                ))
               )}
             </div>
-          </div>
-          <div className="divide-y divide-[#A7F3D0]/8 text-xs">
-            {filteredLogs.length === 0 ? (
-              <p className="py-6 text-center text-[#8BA697]">Sochiin galmaa'e hin jiru.</p>
-            ) : (
-              filteredLogs.map((log) => (
-                <div key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <span className="font-mono text-[#F0C65C] mr-2">{log.action}</span>
-                    {log.actorName && (
-                      <span className="text-[#10B981] mr-2">
-                        [{log.actorName}{log.actorRole ? ` · ${log.actorRole}` : ''}]
-                      </span>
-                    )}
-                    <span className="text-[#FAF9F3]">{log.summary}</span>
-                  </div>
-                  <span className="text-[#8BA697] tabular-nums whitespace-nowrap">{formatDateOm(log.createdAt)}</span>
-                </div>
-              ))
-            )}
           </div>
         </div>
       )}
