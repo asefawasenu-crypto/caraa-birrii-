@@ -2,8 +2,8 @@ name: Keep CARAA BIRRII Alive
 
 on:
   schedule:
-    # Ping every 7 minutes so Render Free never sleeps and opens directly inside Telegram Mini App
-    - cron: '*/7 * * * *'
+    # Ping every 5 minutes so Render Free stays awake and never shows the wake-up screen
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 jobs:
@@ -13,8 +13,14 @@ jobs:
     steps:
       - name: Wake and verify live app
         run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "https://caraa-birrii-1.onrender.com/api/health" || true)
-          if [ "$STATUS" != "200" ]; then
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "https://caraa-birrii-1.onrender.com/api/public/overview" || true)
-          fi
-          echo "Ping status: $STATUS"
+          for url in "https://caraa-birrii-1.onrender.com/api/health" "https://caraa-birrii-1.onrender.com/api/public/overview"; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "$url" || true)
+            echo "$url -> $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              exit 0
+            fi
+          done
+          sleep 5
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "https://caraa-birrii-1.onrender.com/" || true)
+          echo "Fallback / -> $STATUS"
+
