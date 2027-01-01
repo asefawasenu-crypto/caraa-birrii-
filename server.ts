@@ -3459,6 +3459,19 @@ async function startServer() {
 
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`CARAA BIRRII server listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+
+    // Gentle built-in keep-alive ping on Render Free (runs only in production when a public URL is present)
+    const keepAliveBase = (process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+    if (process.env.NODE_ENV === 'production' && /^https:\/\//.test(keepAliveBase)) {
+      const pingUrl = `${keepAliveBase}/api/health`;
+      const interval = setInterval(() => {
+        void fetch(pingUrl, {
+          method: 'GET',
+          signal: AbortSignal.timeout(15000),
+        }).catch(() => {});
+      }, 10 * 60 * 1000);
+      interval.unref?.();
+    }
   });
   httpServer.on('error', (err) => {
     console.error('Failed to bind CARAA BIRRII server:', err);
